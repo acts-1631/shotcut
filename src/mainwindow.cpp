@@ -140,9 +140,19 @@ static constexpr int AUTOSAVE_TIMEOUT_MS = 60000;
 static constexpr int kDockLayoutVersion = 1;
 static constexpr char kReservedLayoutPrefix[] = "__%1";
 static constexpr char kLayoutSwitcherName[] = "layoutSwitcherGrid";
+static const QString kDefaultUpgradeUrl = QStringLiteral("https://www.shotcut.org/download/");
 static QRegularExpression kBackupFileRegex("^(.+) "
                                            "([0-9]{4})-(1[0-2]|0[1-9])-(3[01]|0[1-9]|[12][0-9])T(2["
                                            "0-3]|[01][0-9])-([0-5][0-9])-([0-5][0-9]).mlt$");
+
+static bool isValidUpgradeUrl(const QUrl &url)
+{
+    const auto host = url.host();
+    return url.isValid() && url.scheme() == QStringLiteral("https") && url.port(-1) == -1
+           && url.userInfo().isEmpty()
+           && (host.compare(QStringLiteral("shotcut.org"), Qt::CaseInsensitive) == 0
+               || host.compare(QStringLiteral("www.shotcut.org"), Qt::CaseInsensitive) == 0);
+}
 
 MainWindow::MainWindow()
     : QMainWindow(0)
@@ -154,7 +164,7 @@ MainWindow::MainWindow()
     , m_multipleFilesLoading(false)
     , m_isPlaylistLoaded(false)
     , m_exitCode(EXIT_SUCCESS)
-    , m_upgradeUrl("https://www.shotcut.org/download/")
+    , m_upgradeUrl(kDefaultUpgradeUrl)
     , m_keyframesDock(0)
 {
 #if defined(Q_OS_UNIX) && !defined(Q_OS_MAC)
@@ -5602,8 +5612,17 @@ void MainWindow::onUpgradeCheckFinished(QNetworkReply *reply)
                 QAction *action = new QAction(
                     tr("Shotcut version %1 is available! Click here to get it.").arg(latest), 0);
                 connect(action, SIGNAL(triggered(bool)), SLOT(onUpgradeTriggered()));
-                if (!json.object().value("url").isUndefined())
-                    m_upgradeUrl = json.object().value("url").toString();
+                QString upgradeUrl = kDefaultUpgradeUrl;
+                const QJsonValue urlValue = json.object().value("url");
+                if (urlValue.type() == QJsonValue::String) {
+                    const QUrl url(urlValue.toString());
+                    if (isValidUpgradeUrl(url)) {
+                        upgradeUrl = url.toString();
+                    } else {
+                        LOG_WARNING() << "invalid upgrade URL:" << url;
+                    }
+                }
+                m_upgradeUrl = upgradeUrl;
                 showStatusMessage(action, 15 /* seconds */);
             } else {
                 showStatusMessage(tr("You are running the latest version of Shotcut."));
@@ -5615,9 +5634,6 @@ void MainWindow::onUpgradeCheckFinished(QNetworkReply *reply)
         }
     } else {
         LOG_WARNING() << reply->errorString();
-        if (reply->error() == QNetworkReply::UnknownNetworkError) {
-            m_network.get(QNetworkRequest(QUrl("http://check.shotcut.org/version.json")));
-        }
     }
     QAction *action = new QAction(
         tr("Failed to read version.json when checking. Click here to go to the Web site."), 0);
